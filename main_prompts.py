@@ -85,6 +85,17 @@ class SmartVoyagePrompts:
             ("human", "旅行资料：\n{context}\n游客问题：{query}"),
         ])
 
+    @staticmethod
+    def itinerary_prompt():
+        return ChatPromptTemplate.from_messages([
+            ("system", "你是旅行路线规划师。只依据提供的资料安排游览顺序，输出严格 JSON，不要输出任何额外文字：\n"
+                       '{{"summary":"一句话概括这条路线","stops":[{{"time":"09:00","name":"景点名","stay":"1.5 小时","tip":"怎么走或注意什么"}}]}}\n'
+                       "要求：3-5 个站点，按游览先后排列；name 必须取自资料中的景点小标题；"
+                       "time 用 24 小时制；stay 写停留时长；tip 不超过 30 字；"
+                       "不要编造票价、开放时间、地铁线号或营业信息。"),
+            ("human", "旅行资料：\n{context}\n游客需求：{query}"),
+        ])
+
 
 if __name__ == '__main__':
     print(SmartVoyagePrompts.intent_prompt())

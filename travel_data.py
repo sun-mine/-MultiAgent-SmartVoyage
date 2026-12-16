@@ -19,11 +19,20 @@ CITIES = {
     "杭州": ("101210101",30.27,120.15), "西安": ("101110101",34.26,108.94),
     "广州": ("101280101",23.13,113.26), "成都": ("101270101",30.57,104.07),
     "南京": ("101190101",32.06,118.8), "苏州": ("101190401",31.3,120.59),
-    "深圳": ("101280601",22.54,114.06),
+    "深圳": ("101280601",22.54,114.06), "郑州": ("101180101",34.75,113.62),
+    "武汉": ("101200101",30.59,114.31), "长沙": ("101250101",28.23,112.94),
+    "重庆": ("101040100",29.56,106.55), "青岛": ("101120201",36.07,120.38),
+    "天津": ("101030100",39.13,117.2), "厦门": ("101230201",24.48,118.09),
+    "哈尔滨": ("101050101",45.8,126.53), "桂林": ("101300501",25.27,110.29),
+    "丽江": ("101291401",26.86,100.23), "大理": ("101290201",25.61,100.27),
+    "香港": ("101320101",22.32,114.17),
 }
 ROUTES = {"西安 → 北京":"xian-beijing","北京 → 上海":"beijing-shanghai",
           "上海 → 杭州":"shanghai-hangzhou","广州 → 深圳":"guangzhou-shenzhen",
-          "成都 → 重庆":"chengdu-chongqing","南京 → 杭州":"nanjing-hangzhou"}
+          "成都 → 重庆":"chengdu-chongqing","南京 → 杭州":"nanjing-hangzhou",
+          "郑州 → 北京":"zhengzhou-beijing","北京 → 郑州":"beijing-zhengzhou",
+          "郑州 → 西安":"zhengzhou-xian","上海 → 苏州":"shanghai-suzhou",
+          "广州 → 长沙":"guangzhou-changsha","武汉 → 北京":"wuhan-beijing"}
 ZONE = ZoneInfo("Asia/Shanghai")
 
 
@@ -88,16 +97,22 @@ def weather(coords, use_qweather):
         reply = requests.get(f"https://{host}/v7/weather/3d",params={"location":location},
                              headers={"X-QW-Api-Key":os.environ["QWEATHER_KEY"]},timeout=8)
         reply.raise_for_status()
-        rows = [{"日期":r["fxDate"],"白天":r["textDay"],"最低温 °C":int(r["tempMin"]),
-                 "最高温 °C":int(r["tempMax"]),"降水 mm":float(r["precip"])} for r in reply.json()["daily"]]
+        rows = [{"日期":r["fxDate"],"白天":r["textDay"],"夜间":r["textNight"],
+                 "最低温 °C":int(r["tempMin"]),"最高温 °C":int(r["tempMax"]),
+                 "降水 mm":float(r["precip"]),"湿度 %":int(r["humidity"]),
+                 "风向":r["windDirDay"],"风力":r["windScaleDay"],
+                 "紫外线":int(r["uvIndex"])} for r in reply.json()["daily"]]
         return rows,"https://www.qweather.com/"
     response = requests.get("https://api.open-meteo.com/v1/forecast", timeout=12, params={
         "latitude":lat,"longitude":lon,"timezone":"Asia/Shanghai","forecast_days":3,
-        "daily":"weather_code,temperature_2m_min,temperature_2m_max,precipitation_sum"})
+        "daily":"weather_code,temperature_2m_min,temperature_2m_max,precipitation_sum,"
+                "wind_speed_10m_max,uv_index_max,relative_humidity_2m_mean"})
     response.raise_for_status()
     d = response.json()["daily"]
-    return [{"日期":day,"天气":condition(d["weather_code"][i]),"最低温 °C":d["temperature_2m_min"][i],
-             "最高温 °C":d["temperature_2m_max"][i],"降水 mm":d["precipitation_sum"][i]}
+    return [{"日期":day,"白天":condition(d["weather_code"][i]),"夜间":condition(d["weather_code"][i]),
+             "最低温 °C":d["temperature_2m_min"][i],"最高温 °C":d["temperature_2m_max"][i],
+             "降水 mm":d["precipitation_sum"][i],"湿度 %":round(d["relative_humidity_2m_mean"][i]),
+             "风力":f"{round(d['wind_speed_10m_max'][i])} km/h","紫外线":round(d["uv_index_max"][i])}
             for i,day in enumerate(d["time"])],"https://open-meteo.com/"
 
 

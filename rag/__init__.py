@@ -183,3 +183,31 @@ def recommend(query, llm, selected=None):
         return NO_MATCH
     sources = "、".join(f"[{g.source}]({g.url})" if g.url else g.source for g in guides)
     return f"{answer}\n\n检索资料：{sources}"
+
+
+def plan(query, guides, llm):
+    """生成可执行的游览顺序，返回 (文字回答, 站点列表)。"""
+    if not guides:
+        return NO_MATCH, []
+    context = "\n\n".join(guide.text for guide in guides)
+    summary = ""
+    stops = []
+    try:
+        raw = (SmartVoyagePrompts.itinerary_prompt() | llm).invoke(
+            {"query": query, "context": context}).text
+        matched = re.search(r"\{.*\}", raw, re.S)
+        data = json.loads(matched.group() if matched else raw)
+        summary = str(data.get("summary", "")).strip()
+        for stop in (data.get("stops") or [])[:5]:
+            name = re.sub(r"^[^·]{1,8}·", "", str(stop.get("name", "")).strip()).strip()
+            if name:
+                stops.append({"time": str(stop.get("time", "")).strip(), "name": name,
+                              "stay": str(stop.get("stay", "")).strip(),
+                              "tip": str(stop.get("tip", "")).strip()})
+    except Exception:
+        logger.exception("路线规划结果解析失败")
+    if not summary:
+        summary = generate(query, guides, llm)
+        stops = []
+    sources = "、".join(f"[{g.source}]({g.url})" if g.url else g.source for g in guides)
+    return f"{summary}\n\n检索资料：{sources}", stops

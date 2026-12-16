@@ -49,8 +49,12 @@
 
     <section class="panel" id="panel-weather">
         <h2>三日天气</h2>
-        <label class="field">城市<select id="weather-city"></select></label>
+        <div class="row">
+            <label class="field">城市<select id="weather-city"></select></label>
+            <label class="field">日期<select id="weather-date"></select></label>
+        </div>
         <p class="caption" id="weather-source"></p>
+        <div class="day-card" id="weather-day"></div>
         <div class="table" id="weather-table"></div>
     </section>
 
@@ -69,6 +73,11 @@
         <div class="places" id="place-list"></div>
         <label class="field">游览偏好<input id="place-preference" maxlength="100" placeholder="例如 半日游、带长辈、少走路"></label>
         <button class="primary" id="plan">生成游览路线</button>
+        <div class="plan" id="plan-result" hidden>
+            <h2>路线图</h2>
+            <div class="route-map" id="route-map"></div>
+            <div class="plan-text" id="plan-text"></div>
+        </div>
         <div class="details" id="place-details"></div>
     </section>
 </main>
@@ -211,11 +220,42 @@ async function loadFeed(kind, name) {
             caption.textContent = '';
             return;
         }
+        if (kind === 'weather') renderWeather(data.rows);
         table.innerHTML = renderTable(kind === 'tickets' ? filterTickets(data.rows) : data.rows);
         caption.textContent = `数据更新于 ${data.updated}，来源 ${data.source}`;
     } catch (error) {
         table.innerHTML = `<p class="caption">${escapeHtml(error.message)}</p>`;
     }
+}
+
+function renderWeather(rows) {
+    const dates = $('#weather-date');
+    const previous = dates.value;
+    dates.replaceChildren(...rows.map((row) => new Option(row['日期'], row['日期'])));
+    if (rows.some((row) => row['日期'] === previous)) dates.value = previous;
+    renderDay(rows);
+}
+
+function renderDay(rows) {
+    const card = $('#weather-day');
+    const row = rows.find((item) => item['日期'] === $('#weather-date').value) || rows[0];
+    if (!row) {
+        card.innerHTML = '';
+        return;
+    }
+    const night = row['夜间'] && row['夜间'] !== row['白天'] ? `，夜间 ${escapeHtml(row['夜间'])}` : '';
+    card.innerHTML = `
+        <div class="day-head">
+            <strong>${escapeHtml(row['日期'])}</strong>
+            <span>${escapeHtml(row['白天'] || '')}${night}</span>
+        </div>
+        <div class="day-grid">
+            <div><span>气温</span><b>${row['最低温 °C']} ~ ${row['最高温 °C']} °C</b></div>
+            <div><span>降水</span><b>${row['降水 mm']} mm</b></div>
+            <div><span>湿度</span><b>${row['湿度 %'] ?? '—'}%</b></div>
+            <div><span>风力</span><b>${escapeHtml(`${row['风向'] || ''}${row['风力'] || ''}`) || '—'}</b></div>
+            <div><span>紫外线</span><b>${row['紫外线'] ?? '—'}</b></div>
+        </div>`;
 }
 
 function filterTickets(rows) {
@@ -224,6 +264,7 @@ function filterTickets(rows) {
 }
 
 $('#weather-city').addEventListener('change', (event) => loadFeed('weather', event.target.value));
+$('#weather-date').addEventListener('change', () => renderDay(feedRows.weather));
 $('#ticket-route').addEventListener('change', (event) => loadFeed('tickets', event.target.value));
 $('#ticket-filter').addEventListener('input', () => {
     $('#ticket-table').innerHTML = renderTable(filterTickets(feedRows.tickets));
@@ -269,6 +310,47 @@ $('#place-list').addEventListener('change', (event) => {
     }
 });
 
+function wrapText(text, perLine = 12, maxLines = 3) {
+    const chars = [...String(text || '').replace(/\s+/g, '')];
+    const lines = [];
+    for (let index = 0; index < chars.length && lines.length < maxLines; index += perLine) {
+        const chunk = chars.slice(index, index + perLine).join('');
+        if (lines.length && /^[，。、；：！？）」』%]+$/.test(chunk)) {
+            lines[lines.length - 1] += chunk;
+        } else {
+            lines.push(chunk);
+        }
+    }
+    if (chars.length > perLine * maxLines) {
+        lines[maxLines - 1] = `${lines[maxLines - 1].slice(0, perLine - 1)}…`;
+    }
+    return lines;
+}
+
+function routeMap(stops) {
+    const gap = 190;
+    const pad = 80;
+    const y = 74;
+    const width = Math.max(pad * 2 + gap * (stops.length - 1), 340);
+    const tips = stops.map((stop) => wrapText(stop.tip));
+    const height = y + 52 + Math.max(...tips.map((lines) => lines.length), 1) * 20;
+    const nodes = stops.map((stop, index) => {
+        const x = pad + index * gap;
+        const tipLines = tips[index].map((line, row) =>
+            `<text class="tip" x="${x}" y="${y + 52 + row * 20}" text-anchor="middle">${escapeHtml(line)}</text>`).join('');
+        return `
+            <text class="name" x="${x}" y="${y - 34}" text-anchor="middle">${escapeHtml(stop.name)}</text>
+            <circle class="node" cx="${x}" cy="${y}" r="16"></circle>
+            <text class="order" x="${x}" y="${y + 5}" text-anchor="middle">${index + 1}</text>
+            <text class="time" x="${x}" y="${y + 40}" text-anchor="middle">${escapeHtml([stop.time, stop.stay].filter(Boolean).join(' · '))}</text>
+            ${tipLines}`;
+    }).join('');
+    const line = stops.length > 1
+        ? `<line class="route" x1="${pad}" y1="${y}" x2="${pad + gap * (stops.length - 1)}" y2="${y}"></line>`
+        : '';
+    return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="游览路线图">${line}${nodes}</svg>`;
+}
+
 $('#plan').addEventListener('click', async () => {
     const city = $('#place-city').value;
     const titles = [...$('#place-list').querySelectorAll('input:checked')].map((box) => box.value);
@@ -276,13 +358,21 @@ $('#plan').addEventListener('click', async () => {
         alert('请至少选择一个景点');
         return;
     }
-    document.querySelector('.tab[data-panel="chat"]').click();
-    showThread();
+    const button = $('#plan');
+    const card = $('#plan-result');
+    button.disabled = true;
+    card.hidden = false;
+    $('#route-map').innerHTML = '';
+    $('#plan-text').innerHTML = '<p class="caption">正在规划路线…</p>';
     try {
         const data = await api('/api/plan', {city, places: titles, preference: $('#place-preference').value.trim()});
-        renderThread(data.messages);
+        $('#route-map').innerHTML = data.stops && data.stops.length ? routeMap(data.stops) : '';
+        $('#plan-text').innerHTML = markdown(data.answer);
+        card.scrollIntoView({block: 'start', behavior: 'smooth'});
     } catch (error) {
-        thread.append(bubble('assistant', error.message));
+        $('#plan-text').innerHTML = `<p class="caption">${escapeHtml(error.message)}</p>`;
+    } finally {
+        button.disabled = false;
     }
 });
 

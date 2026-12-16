@@ -154,14 +154,21 @@ def plan():
     titles = [title for title in body.get("places") or []][:3]
     if not titles:
         return jsonify({"error": "请至少选择一个景点"}), 400
-    query = f"推荐{body.get('city', '')}的游览路线，想去{'、'.join(titles)}。{body.get('preference', '')}"
+    city = body.get("city", "")
+    query = f"推荐{city}的游览路线，想去{'、'.join(titles)}。{body.get('preference', '')}"
     record = conversation()
     record["messages"].append({"role": "user", "content": query})
     record["history"] += f"\nUser: {query}"
-    reply = answer(query, selected(body.get("city", ""), titles))
+    from rag import plan as route_plan
+
+    try:
+        reply, stops = route_plan(query, selected(city, titles), llm())
+    except Exception:
+        logger.exception("路线规划失败")
+        reply, stops = "暂时无法生成路线，请检查模型服务是否可用后重试。", []
     record["messages"].append({"role": "assistant", "content": reply})
     record["history"] += f"\nAssistant: {reply}"
-    return jsonify({"answer": reply, "messages": record["messages"]})
+    return jsonify({"answer": reply, "stops": stops, "messages": record["messages"]})
 
 
 app.register_blueprint(view, url_prefix=BASE)
