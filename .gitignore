@@ -1,0 +1,18 @@
+# 密钥与本地配置
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 日志
+*.log
+logs/
+
+# 系统与 IDE
+.DS_Store
+.idea/
+.vscode/

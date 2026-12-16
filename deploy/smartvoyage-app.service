@@ -1,0 +1,15 @@
+[Unit]
+Description=SmartVoyage app
+After=network-online.target mysql.service
+[Service]
+User=smartvoyage
+Restart=on-failure
+RestartSec=8
+WorkingDirectory=/caoshutong/project2
+Environment=HOME=/caoshutong/project2/logs
+Environment=TZ=Asia/Shanghai
+ExecStart=/caoshutong/project2/.venv/bin/python -u -m streamlit run app.py --server.headless=true --server.address=127.0.0.1 --server.port=8517 --server.baseUrlPath=project2 --server.fileWatcherType=none --browser.gatherUsageStats=false --theme.base=light --theme.primaryColor=#087768
+NoNewPrivileges=yes
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target
