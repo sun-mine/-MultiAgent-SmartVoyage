@@ -99,10 +99,10 @@ BGE-M3 负责向量检索和答案相关性计算。使用云端对话与评审�
 **网页端**
 
 ```bash
-python -m streamlit run app.py
+python app.py
 ```
 
-打开终端显示的地址，通常为 [http://localhost:8501](http://localhost:8501)。
+打开 [http://localhost:8517](http://localhost:8517)。线上由 Caddy 将 `/project2/*` 转发到 8517 端口，通过 `SMARTVOYAGE_BASE_PATH=/project2` 指定子路径。
 
 **命令行**
 

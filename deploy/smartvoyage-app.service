@@ -3,12 +3,14 @@ Description=SmartVoyage app
 After=network-online.target mysql.service
 [Service]
 User=smartvoyage
-Restart=on-failure
+Restart=always
 RestartSec=8
 WorkingDirectory=/caoshutong/project2
 Environment=HOME=/caoshutong/project2/logs
 Environment=TZ=Asia/Shanghai
-ExecStart=/caoshutong/project2/.venv/bin/python -u -m streamlit run app.py --server.headless=true --server.address=127.0.0.1 --server.port=8517 --server.baseUrlPath=project2 --server.fileWatcherType=none --browser.gatherUsageStats=false --theme.base=light --theme.primaryColor=#087768
+Environment=SMARTVOYAGE_BASE_PATH=/project2
+ExecStart=/caoshutong/project2/.venv/bin/python -u -m gunicorn --workers 1 --threads 4 --timeout 180 --bind 127.0.0.1:8517 app:app
+MemoryMax=400M
 NoNewPrivileges=yes
 PrivateTmp=yes
 [Install]

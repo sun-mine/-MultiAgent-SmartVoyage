@@ -1,14 +1,10 @@
-"""命令行和 Streamlit 共用的多意图路由。"""
-import asyncio
+"""命令行和网页共用的多意图路由。"""
 import os
-import uuid
 
-from python_a2a import Message, MessageRole, Task, TextContent
-
+from a2a_client import send_task
 from config import Config
 from create_logger import logger
 from main_prompts import SmartVoyagePrompts
-from rag import recommend
 
 AGENTS = Config().intent
 SUMMARIZERS = {
@@ -17,23 +13,21 @@ SUMMARIZERS = {
 }
 
 
-def ask_agent(network, name, query, history, llm):
-    agent = network.get_agent(name)
+def ask_agent(name, query, history, llm):
     prior_turns = "\n".join(history.split("\n")[-7:-1])
-    message = Message(content=TextContent(text=f"{prior_turns}\nUser: {query}"), role=MessageRole.USER)
-    task = Task(id=f"task-{uuid.uuid4()}", message=message.to_dict())
-    result = asyncio.run(agent.send_task_async(task))
-    if result.status.state != "completed":
-        return result.status.message["content"]["text"]
-
-    text = result.artifacts[0]["parts"][0]["text"]
+    state, text = send_task(name, f"{prior_turns}\nUser: {query}")
+    if state != "completed":
+        return text
     if name in SUMMARIZERS and os.getenv("SMARTVOYAGE_COMPACT") != "1":
         chain = SUMMARIZERS[name]() | llm
         return chain.invoke({"query": query, "raw_response": text}).text.strip()
     return text
 
 
-def route(prompt, intent_result, history, network, llm):
+def route(prompt, intent_result, history, llm):
+    # 旅行资料检索依赖 numpy 和嵌入模型，按需加载，避免天气、票务问答也吃这份内存。
+    from rag import recommend
+
     intents, queries, follow_up = intent_result
     if follow_up or "out_of_scope" in intents:
         return follow_up or "暂不支持此意图。"
@@ -46,7 +40,7 @@ def route(prompt, intent_result, history, network, llm):
         elif intent in AGENTS:
             name = AGENTS[intent]
             try:
-                answers.append(ask_agent(network, name, query, history, llm))
+                answers.append(ask_agent(name, query, history, llm))
             except Exception:
                 logger.exception("代理 %s 调用失败", name)
                 answers.append(f"{name} 暂不可用，请稍后重试。")

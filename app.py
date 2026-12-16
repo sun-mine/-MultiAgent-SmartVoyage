@@ -1,117 +1,76 @@
-"""SmartVoyage 网页端。"""
-import os
-import base64
+"""SmartVoyage 网页端：Flask 轻量服务，专家能力通过 A2A 协议远程调用。"""
 import json
-from pathlib import Path
+import os
+import threading
+import uuid
+from collections import OrderedDict
 
-import streamlit as st
-from python_a2a import AgentNetwork
+import pymysql
+from flask import Blueprint, Flask, jsonify, render_template, request, session
 
+from a2a_client import SERVICES, agent_card
 from config import Config
 from coordinator import route
 from create_logger import logger
 from intent import recognize_intent
-from travel_pages import show_feed, show_places
+from travel_pages import feed, guides, options, selected
 
-ASSETS = Path(__file__).parent / "assets"
-SERVICES = {
-    "WeatherQueryAssistant": ("天气查询", "http://localhost:5005"),
-    "TicketQueryAssistant": ("票务查询", "http://localhost:5006"),
-    "TicketOrderAssistant": ("模拟预订", "http://localhost:5007"),
-}
+BASE = os.getenv("SMARTVOYAGE_BASE_PATH", "").rstrip("/")
 EXAMPLES = [
-    ("map", "景点路线", "北京故宫只有半天，怎样少走回头路？"),
-    ("partly_cloudy_day", "出行天气", "明天上海会下雨吗？出门要带伞吗？"),
-    ("train", "车票查询", "查一下 2026 年 2 月 6 日西安到北京的高铁票"),
-    ("family_restroom", "亲子出游", "杭州有哪些适合带小朋友看水鸟的地方？"),
+    ("景点路线", "北京故宫只有半天，怎样少走回头路？"),
+    ("出行天气", "明天上海会下雨吗？出门要带伞吗？"),
+    ("车票查询", "查一下 2026 年 2 月 6 日西安到北京的高铁票"),
+    ("亲子出游", "杭州有哪些适合带小朋友看水鸟的地方？"),
 ]
-if os.getenv("SMARTVOYAGE_COMPACT") == "1":
-    EXAMPLES[2] = ("train", "车票查询", "西安到北京有哪些高铁？票价多少？")
-state = st.session_state
-st.set_page_config(page_title="SmartVoyage · 旅行助手", page_icon=":material/explore:", layout="wide")
+MAX_SESSIONS = 200
+
+app = Flask(__name__, static_folder="assets", static_url_path=f"{BASE}/assets")
+app.secret_key = os.getenv("SMARTVOYAGE_SECRET", "smartvoyage-demo")
+view = Blueprint("main", __name__)
+
+_state = OrderedDict()
+_state_lock = threading.Lock()
+_llm = None
+_llm_lock = threading.Lock()
 
 
-@st.cache_data
-def theme(css):
-    banner = base64.b64encode((ASSETS / "west-lake.jpg").read_bytes()).decode()
-    return css.replace("WEST_LAKE_IMAGE", f"data:image/jpeg;base64,{banner}")
+def llm():
+    """对话模型进程内只初始化一次。"""
+    global _llm
+    with _llm_lock:
+        if _llm is None:
+            _llm = Config().chat_model()
+        return _llm
 
 
-def connect_services():
-    network = AgentNetwork(name="SmartVoyage")
-    for name, (_, url) in SERVICES.items():
-        network.add(name, url)
-    state.agent_network = network
+def conversation():
+    """会话内容留在进程内，签名 cookie 只保存随机会话号。"""
+    sid = session.get("sid")
+    if not sid:
+        sid = uuid.uuid4().hex
+        session["sid"] = sid
+    with _state_lock:
+        record = _state.setdefault(sid, {"messages": [], "history": ""})
+        _state.move_to_end(sid)
+        while len(_state) > MAX_SESSIONS:
+            _state.popitem(last=False)
+    return record
 
 
-@st.dialog("服务详情")
-def service_details():
-    st.caption("服务卡片来自 A2A 专家。启动或重启服务后，可刷新卡片。")
-    if st.button("刷新服务卡片", icon=":material/refresh:"):
-        connect_services()
-    for name, (label, url) in SERVICES.items():
-        card = state.agent_network.get_agent_card(name)
-        skills = getattr(card, "skills", None)
-        status = "已获取卡片" if skills else "未获取卡片"
-        with st.expander(f"{label} · {status}"):
-            st.write(name)
-            st.code(url, language=None)
-            if skills:
-                st.write(card.description)
-                for skill in skills:
-                    st.write(f"{skill.name} · {skill.description}")
-            else:
-                st.caption("请检查对应专家服务是否已启动。")
-    st.caption("景点问答使用旅行知识库。预订仅作模拟演示。")
-
-
-def reset_chat():
-    state.route_places = None
-    state.messages = []
-    state.conversation_history = ""
-    state.pending = None
-    state.section = "旅行助手"
-
-
-def plan_route(question, places):
-    state.route_places = places
-    state.section = "旅行助手"
-    state.pending = question
-
-
-def submit(question=None):
-    query = (question or state.get("question") or "").strip()
-    if query:
-        state.pending = query
-
-
-def render_message(role, content):
-    avatar = ":material/person:" if role == "user" else ":material/explore:"
-    with st.chat_message(role, avatar=avatar):
-        if role == "user":
-            st.text(content)
-            return
-        body, separator, sources = content.partition("\n\n检索资料：")
-        st.markdown(body)
-        if separator:
-            names, _, rest = sources.partition("\n\n")
-            st.caption(":material/menu_book: 检索资料：" + names)
-            if rest:
-                st.markdown(rest)
-
-
-def answer(query):
-    places = state.pop("route_places", None)
+def answer(query, places=None):
+    record = conversation()
     try:
         if os.getenv("SMARTVOYAGE_COMPACT") == "1":
             from travel_data import reserve_request
+
             if not reserve_request():
                 return "今日智能问答额度已用完，仍可浏览天气、票务和景点资料。"
         if places:
             from rag import recommend
-            return recommend(query, state.llm, places)
-        result = recognize_intent(state.llm, query, state.conversation_history[-1200:])
-        return route(query, result, state.conversation_history, state.agent_network, state.llm)
+
+            return recommend(query, llm(), places)
+        result = recognize_intent(llm(), query, record["history"][-1200:])
+        return route(query, result, record["history"], llm())
     except json.JSONDecodeError:
         logger.exception("意图识别 JSON 解析失败")
         return "暂时没能识别你的需求，请换个说法再试一次。"
@@ -120,59 +79,93 @@ def answer(query):
         return "暂时无法处理这个问题，请检查模型服务是否可用后重试。"
 
 
-stylesheet = theme((ASSETS / "app.css").read_text(encoding="utf-8"))
-st.html(f"<style>{stylesheet}</style>")
-if "messages" not in state:
-    reset_chat()
-if "agent_network" not in state:
-    connect_services()
-if "llm" not in state:
-    state.llm = Config().chat_model()
+@view.get("/")
+def index():
+    return render_template("index.html", base=BASE, examples=EXAMPLES)
 
-with st.container(key="navigation", horizontal=True, vertical_alignment="center"):
-    st.markdown(":material/explore: **SmartVoyage**")
-    if st.button("服务详情", icon=":material/hub:", key="services"):
-        service_details()
-    st.button("新对话", icon=":material/add:", on_click=reset_chat, key="new_chat")
 
-section = st.segmented_control("功能", ["旅行助手","天气","票务","景点路线"],
-                               key="section", label_visibility="collapsed")
-if section in ("天气","票务"):
-    show_feed(weather=section == "天气")
-    st.stop()
-if section == "景点路线":
-    show_places(plan_route)
-    st.stop()
+@view.post("/api/chat")
+def chat():
+    body = request.get_json(silent=True) or {}
+    query = (body.get("message") or "").strip()[:500]
+    if not query:
+        return jsonify({"error": "请输入旅行需求"}), 400
+    record = conversation()
+    record["messages"].append({"role": "user", "content": query})
+    record["history"] += f"\nUser: {query}"
+    reply = answer(query, selected(body.get("city", ""), body["places"]) if body.get("places") else None)
+    record["messages"].append({"role": "assistant", "content": reply})
+    record["history"] += f"\nAssistant: {reply}"
+    return jsonify({"answer": reply, "messages": record["messages"]})
 
-welcome = st.empty()
-if not state.messages and not state.get("pending"):
-    with welcome.container():
-        st.html("""
-            <div class="landscape">
-                <h1>下一站，去哪儿？</h1>
-                <p>查天气、找车票，或一起规划游览路线。</p>
-            </div>
-        """)
-        with st.container(key="search"):
-            st.chat_input("想去哪里？告诉我目的地、日期和偏好…", key="question", max_chars=500, on_submit=submit)
-        with st.container(key="examples"):
-            st.subheader("试试这样问", anchor=False)
-            for col, (icon, title, text) in zip(st.columns(len(EXAMPLES)), EXAMPLES):
-                col.button(f"**{title}**\n\n{text}", icon=f":material/{icon}:", key=icon,
-                           width="stretch", on_click=submit, args=(text,))
-else:
-    welcome.empty()
-    st.chat_input("继续提问，或补充出行偏好…", key="question", max_chars=500, on_submit=submit)
-    with st.container(key="thread"):
-        for message in state.messages:
-            render_message(message["role"], message["content"])
-        if query := state.get("pending"):
-            state.pending = None
-            state.messages.append({"role": "user", "content": query})
-            state.conversation_history += f"\nUser: {query}"
-            render_message("user", query)
-            with st.spinner("正在整理旅行信息…"):
-                response = answer(query)
-            state.messages.append({"role": "assistant", "content": response})
-            state.conversation_history += f"\nAssistant: {response}"
-            render_message("assistant", response)
+
+@view.post("/api/reset")
+def reset():
+    record = conversation()
+    record["messages"].clear()
+    record["history"] = ""
+    return jsonify({"ok": True})
+
+
+@view.get("/api/services")
+def services():
+    cards = []
+    for name, (label, url) in SERVICES.items():
+        card = agent_card(name)
+        cards.append({
+            "name": name,
+            "label": label,
+            "url": url,
+            "description": card.get("description", ""),
+            "skills": [s.get("name", "") for s in card.get("skills") or []],
+        })
+    return jsonify(cards)
+
+
+@view.get("/api/feed")
+def records():
+    kind = "weather" if request.args.get("kind") == "weather" else "tickets"
+    names = options(kind)
+    name = request.args.get("name") or names[0]
+    try:
+        rows, source, updated = feed(kind, name)
+    except LookupError:
+        return jsonify({"options": names, "name": name, "rows": [], "error": "请先配置 MySQL 并执行数据采集。"})
+    except pymysql.MySQLError:
+        logger.exception("读取 %s 快照失败", kind)
+        return jsonify({"options": names, "name": name, "rows": [], "error": "数据服务暂时不可用，请稍后刷新。"})
+    return jsonify({
+        "options": names,
+        "name": name,
+        "rows": rows,
+        "source": source,
+        "updated": updated.strftime("%Y-%m-%d %H:%M") if updated else "",
+    })
+
+
+@view.get("/api/places")
+def places():
+    return jsonify(guides())
+
+
+@view.post("/api/plan")
+def plan():
+    body = request.get_json(silent=True) or {}
+    titles = [title for title in body.get("places") or []][:3]
+    if not titles:
+        return jsonify({"error": "请至少选择一个景点"}), 400
+    query = f"推荐{body.get('city', '')}的游览路线，想去{'、'.join(titles)}。{body.get('preference', '')}"
+    record = conversation()
+    record["messages"].append({"role": "user", "content": query})
+    record["history"] += f"\nUser: {query}"
+    reply = answer(query, selected(body.get("city", ""), titles))
+    record["messages"].append({"role": "assistant", "content": reply})
+    record["history"] += f"\nAssistant: {reply}"
+    return jsonify({"answer": reply, "messages": record["messages"]})
+
+
+app.register_blueprint(view, url_prefix=BASE)
+
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=int(os.getenv("SMARTVOYAGE_PORT", "8517")))

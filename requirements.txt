@@ -9,7 +9,8 @@ ollama==0.6.5
 python-a2a==0.5.10
 pytz
 rank-bm25==0.2.2
-streamlit==1.51.0
+flask==3.1.1
+gunicorn==26.0.0
 
 # RAGAS 0.4.3 仍引用 langchain-community 0.4.2 已移除的 vertexai 模块
 langchain-community==0.4.1

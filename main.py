@@ -8,8 +8,8 @@
 描述: 
 """
 import json
-from python_a2a import AgentNetwork
 
+from a2a_client import SERVICES, agent_card
 from intent import recognize_intent
 from coordinator import route
 
@@ -18,34 +18,19 @@ from create_logger import logger
 
 conf = Config()
 
-# 初始化全局变量，用于模拟会话状态   这些变量替换了Streamlit的session_state
+# 初始化全局变量，用于模拟会话状态
 messages = []  # 存储对话历史消息列表，每个元素为字典{"role": "user/assistant", "content": "消息内容"}
-agent_network = None  # 代理网络实例
 llm = None  # 大语言模型实例
-agent_urls = {}  # 存储代理的URL信息字典
 conversation_history = ""  # 存储整个对话历史字符串，用于意图识别
 
 
-# 初始化代理网络和相关组件   此部分在脚本启动时执行一次，模拟Streamlit的初始化
+# 初始化相关组件，此部分在脚本启动时执行一次
 def initialize_system():
     """
-    初始化系统组件，包括代理网络、路由器、LLM和会话状态
-    核心逻辑：构建AgentNetwork，添加代理，创建路由器和LLM
+    初始化系统组件，包括 LLM 和会话状态
+    核心逻辑：加载配置创建 LLM，专家服务通过 A2A HTTP 接口按需调用
     """
-    global agent_network, llm, agent_urls, conversation_history
-    # 存储代理URL信息，便于查看
-    agent_urls = {
-        "WeatherQueryAssistant": "http://localhost:5005",  # 天气代理URL
-        "TicketQueryAssistant": "http://localhost:5006",  # 票务代理URL
-        "TicketOrderAssistant": "http://localhost:5007" # 票务预定URL
-    }
-    # 创建代理网络
-    network = AgentNetwork(name="旅行助手网络")
-    network.add("WeatherQueryAssistant", "http://localhost:5005")
-    network.add("TicketQueryAssistant", "http://localhost:5006")
-    network.add("TicketOrderAssistant", "http://localhost:5007")
-    agent_network = network
-
+    global llm, conversation_history
     # 加载配置并创建LLM
     llm = conf.chat_model()
 
@@ -70,7 +55,7 @@ def process_user_input(prompt):
 
     print("正在分析您的意图...")
     try:
-        response = route(prompt, intent_agent(prompt), conversation_history, agent_network, llm)
+        response = route(prompt, intent_agent(prompt), conversation_history, llm)
         conversation_history += f"\nAssistant: {response}"
 
         # 输出助手响应（模拟Streamlit的显示）
@@ -96,21 +81,18 @@ def process_user_input(prompt):
 # 此函数模拟Streamlit的右侧Agent Card，打印代理详情
 def display_agent_cards():
     """
-    西安到月球的火车票 2026-02-07
-    演唱会
     显示所有代理的卡片信息，包括技能、描述、地址和状态
-    核心逻辑：遍历代理网络，获取并打印卡片内容
+    核心逻辑：遍历专家服务，读取并打印 A2A 卡片内容
     """
     print("\n🛠️ Agent Cards:")
-    for agent_name in agent_network.agents.keys():
-        # 获取代理卡片
-        agent_card = agent_network.get_agent_card(agent_name)
-        agent_url = agent_urls.get(agent_name, "未知地址")
+    for agent_name, (label, agent_url) in SERVICES.items():
+        card = agent_card(agent_name)
+        skills = card.get("skills") or []
         print(f"\n--- Agent: {agent_name} ---")
-        print(f"技能: {agent_card.skills}")
-        print(f"描述: {agent_card.description}")
+        print(f"技能: {[skill.get('name', '') for skill in skills]}")
+        print(f"描述: {card.get('description', '')}")
         print(f"地址: {agent_url}")
-        print("状态: 已获取服务卡片" if agent_card.skills else "状态: 未获取服务卡片")
+        print("状态: 已获取服务卡片" if skills else "状态: 未获取服务卡片")
 
 # 主函数：脚本入口
 # 初始化系统并进入交互循环

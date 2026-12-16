@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="base" content="{{ base }}">
+    <title>SmartVoyage · 旅行助手</title>
+    <link rel="stylesheet" href="{{ base }}/assets/app.css">
+</head>
+<body>
+<header class="nav">
+    <span class="brand">SmartVoyage</span>
+    <div class="actions">
+        <button class="ghost" id="open-services">服务详情</button>
+        <button class="primary" id="new-chat">新对话</button>
+    </div>
+</header>
+
+<nav class="tabs">
+    <button class="tab is-active" data-panel="chat">旅行助手</button>
+    <button class="tab" data-panel="weather">天气</button>
+    <button class="tab" data-panel="tickets">票务</button>
+    <button class="tab" data-panel="places">景点路线</button>
+</nav>
+
+<main>
+    <section class="panel is-active" id="panel-chat">
+        <div class="hero" id="hero">
+            <h1>下一站，去哪儿？</h1>
+            <p>查天气、找车票，或一起规划游览路线。</p>
+        </div>
+        <form class="search" id="ask">
+            <input id="message" maxlength="500" autocomplete="off" placeholder="想去哪里？告诉我目的地、日期和偏好…">
+            <button class="primary" type="submit">发送</button>
+        </form>
+        <div class="examples" id="examples">
+            <h2>试试这样问</h2>
+            <div class="grid">
+                {% for title, text in examples %}
+                <button class="card" data-ask="{{ text }}">
+                    <strong>{{ title }}</strong>
+                    <span>{{ text }}</span>
+                </button>
+                {% endfor %}
+            </div>
+        </div>
+        <div class="thread" id="thread" hidden></div>
+    </section>
+
+    <section class="panel" id="panel-weather">
+        <h2>三日天气</h2>
+        <label class="field">城市<select id="weather-city"></select></label>
+        <p class="caption" id="weather-source"></p>
+        <div class="table" id="weather-table"></div>
+    </section>
+
+    <section class="panel" id="panel-tickets">
+        <h2>列车时刻与票价</h2>
+        <label class="field">线路<select id="ticket-route"></select></label>
+        <label class="field">筛选车次<input id="ticket-filter" placeholder="例如 G 或 G870"></label>
+        <p class="caption" id="ticket-source"></p>
+        <div class="table" id="ticket-table"></div>
+    </section>
+
+    <section class="panel" id="panel-places">
+        <h2>景点与路线</h2>
+        <label class="field">目的地<select id="place-city"></select></label>
+        <p class="caption">选择想去的景点（最多三个）</p>
+        <div class="places" id="place-list"></div>
+        <label class="field">游览偏好<input id="place-preference" maxlength="100" placeholder="例如 半日游、带长辈、少走路"></label>
+        <button class="primary" id="plan">生成游览路线</button>
+        <div class="details" id="place-details"></div>
+    </section>
+</main>
+
+<dialog id="services">
+    <header>
+        <h2>服务详情</h2>
+        <button class="ghost" id="close-services">关闭</button>
+    </header>
+    <p class="caption">服务卡片来自 A2A 专家。启动或重启服务后，可刷新卡片。</p>
+    <button class="ghost" id="refresh-services">刷新服务卡片</button>
+    <div id="service-list"></div>
+    <p class="caption">景点问答使用旅行知识库。预订仅作模拟演示。</p>
+</dialog>
+
+<script>
+const BASE = document.querySelector('meta[name="base"]').content;
+const $ = (selector) => document.querySelector(selector);
+const thread = $('#thread');
+const hero = $('#hero');
+const examples = $('#examples');
+
+async function api(path, body) {
+    const reply = await fetch(BASE + path, body ? {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+    } : {});
+    const data = await reply.json().catch(() => ({}));
+    if (!reply.ok) throw new Error(data.error || '请求失败，请稍后重试');
+    return data;
+}
+
+function escapeHtml(text) {
+    return String(text ?? '').replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[char]));
+}
+
+function markdown(text) {
+    const html = escapeHtml(text)
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+    return html.split(/\n{2,}/).map((block) => `<p>${block.replace(/\n/g, '<br>')}</p>`).join('');
+}
+
+function bubble(role, content) {
+    const node = document.createElement('div');
+    node.className = `bubble ${role}`;
+    const body = role === 'user' ? `<p>${escapeHtml(content)}</p>` : markdown(content);
+    node.innerHTML = `<span class="who">${role === 'user' ? '你' : 'SmartVoyage'}</span>${body}`;
+    return node;
+}
+
+function renderThread(messages) {
+    thread.replaceChildren(...messages.map((item) => bubble(item.role, item.content)));
+    thread.lastElementChild?.scrollIntoView({block: 'end', behavior: 'smooth'});
+}
+
+function showThread() {
+    thread.hidden = false;
+    hero.hidden = true;
+    examples.hidden = true;
+}
+
+async function send(text, extra) {
+    if (!text) return;
+    showThread();
+    thread.append(bubble('user', text));
+    const pending = document.createElement('div');
+    pending.className = 'bubble assistant pending';
+    pending.textContent = '正在整理旅行信息…';
+    thread.append(pending);
+    pending.scrollIntoView({block: 'end', behavior: 'smooth'});
+    try {
+        const data = await api('/api/chat', Object.assign({message: text}, extra || {}));
+        renderThread(data.messages);
+    } catch (error) {
+        pending.replaceWith(bubble('assistant', error.message));
+    }
+}
+
+$('#ask').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = $('#message');
+    const text = input.value.trim();
+    input.value = '';
+    send(text);
+});
+
+$('#examples').addEventListener('click', (event) => {
+    const card = event.target.closest('[data-ask]');
+    if (!card) return;
+    showThread();
+    send(card.dataset.ask);
+});
+
+$('#new-chat').addEventListener('click', async () => {
+    await api('/api/reset', {});
+    thread.replaceChildren();
+    thread.hidden = true;
+    hero.hidden = false;
+    examples.hidden = false;
+});
+
+document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('is-active', item === tab));
+        document.querySelectorAll('.panel').forEach((panel) => panel.classList.toggle('is-active', panel.id === `panel-${tab.dataset.panel}`));
+        if (tab.dataset.panel === 'weather') loadFeed('weather');
+        if (tab.dataset.panel === 'tickets') loadFeed('tickets');
+        if (tab.dataset.panel === 'places') loadPlaces();
+    });
+});
+
+function renderTable(rows) {
+    if (!rows.length) return '<p class="caption">暂无数据，请稍后刷新。</p>';
+    const columns = Object.keys(rows[0]);
+    const head = columns.map((name) => `<th>${escapeHtml(name)}</th>`).join('');
+    const body = rows.map((row) => `<tr>${columns.map((name) => `<td>${escapeHtml(row[name] ?? '')}</td>`).join('')}</tr>`).join('');
+    return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+const feedRows = {weather: [], tickets: []};
+
+async function loadFeed(kind, name) {
+    const select = kind === 'weather' ? $('#weather-city') : $('#ticket-route');
+    const table = kind === 'weather' ? $('#weather-table') : $('#ticket-table');
+    const caption = kind === 'weather' ? $('#weather-source') : $('#ticket-source');
+    const query = name || (select.value || '');
+    try {
+        const data = await api(`/api/feed?kind=${kind}${query ? `&name=${encodeURIComponent(query)}` : ''}`);
+        if (!select.options.length) {
+            data.options.forEach((option) => select.add(new Option(option, option)));
+            if (!select.value) select.value = data.name;
+        }
+        feedRows[kind] = data.rows;
+        if (data.error) {
+            table.innerHTML = `<p class="caption">${escapeHtml(data.error)}</p>`;
+            caption.textContent = '';
+            return;
+        }
+        table.innerHTML = renderTable(kind === 'tickets' ? filterTickets(data.rows) : data.rows);
+        caption.textContent = `数据更新于 ${data.updated}，来源 ${data.source}`;
+    } catch (error) {
+        table.innerHTML = `<p class="caption">${escapeHtml(error.message)}</p>`;
+    }
+}
+
+function filterTickets(rows) {
+    const keyword = $('#ticket-filter').value.trim().toUpperCase();
+    return keyword ? rows.filter((row) => String(row['车次'] || '').toUpperCase().includes(keyword)) : rows;
+}
+
+$('#weather-city').addEventListener('change', (event) => loadFeed('weather', event.target.value));
+$('#ticket-route').addEventListener('change', (event) => loadFeed('tickets', event.target.value));
+$('#ticket-filter').addEventListener('input', () => {
+    $('#ticket-table').innerHTML = renderTable(filterTickets(feedRows.tickets));
+});
+
+let placeData = null;
+
+async function loadPlaces() {
+    if (!placeData) {
+        try {
+            placeData = await api('/api/places');
+        } catch (error) {
+            $('#place-list').innerHTML = `<p class="caption">${escapeHtml(error.message)}</p>`;
+            return;
+        }
+        const select = $('#place-city');
+        Object.keys(placeData).forEach((city) => select.add(new Option(city, city)));
+    }
+    renderPlaces();
+}
+
+function renderPlaces() {
+    const city = $('#place-city').value;
+    const items = placeData[city] || [];
+    $('#place-list').innerHTML = items.map((guide) => `
+        <label class="place"><input type="checkbox" value="${escapeHtml(guide.title)}"><span>${escapeHtml(guide.title)}</span></label>
+    `).join('');
+    $('#place-details').innerHTML = items.map((guide) => `
+        <details>
+            <summary>${escapeHtml(guide.title)}</summary>
+            ${guide.passages.map((fact) => `<p>${escapeHtml(fact)}</p>`).join('')}
+            ${guide.url ? `<p><a href="${escapeHtml(guide.url)}" target="_blank" rel="noreferrer">携程景点资料</a></p>` : ''}
+        </details>
+    `).join('');
+}
+
+$('#place-city').addEventListener('change', renderPlaces);
+$('#place-list').addEventListener('change', (event) => {
+    const checked = $('#place-list').querySelectorAll('input:checked');
+    if (checked.length > 3) {
+        event.target.checked = false;
+        alert('最多选择三个景点');
+    }
+});
+
+$('#plan').addEventListener('click', async () => {
+    const city = $('#place-city').value;
+    const titles = [...$('#place-list').querySelectorAll('input:checked')].map((box) => box.value);
+    if (!titles.length) {
+        alert('请至少选择一个景点');
+        return;
+    }
+    document.querySelector('.tab[data-panel="chat"]').click();
+    showThread();
+    try {
+        const data = await api('/api/plan', {city, places: titles, preference: $('#place-preference').value.trim()});
+        renderThread(data.messages);
+    } catch (error) {
+        thread.append(bubble('assistant', error.message));
+    }
+});
+
+const dialog = $('#services');
+
+async function loadServices() {
+    const list = $('#service-list');
+    list.innerHTML = '<p class="caption">正在获取服务卡片…</p>';
+    try {
+        const cards = await api('/api/services');
+        list.innerHTML = cards.map((card) => `
+            <details class="service" ${card.skills.length ? 'open' : ''}>
+                <summary>${escapeHtml(card.label)} · ${card.skills.length ? '已获取卡片' : '未获取卡片'}</summary>
+                <p>${escapeHtml(card.name)}</p>
+                <code>${escapeHtml(card.url)}</code>
+                <p>${escapeHtml(card.description || '请检查对应专家服务是否已启动。')}</p>
+                ${card.skills.map((skill) => `<p>${escapeHtml(skill)}</p>`).join('')}
+            </details>
+        `).join('');
+    } catch (error) {
+        list.innerHTML = `<p class="caption">${escapeHtml(error.message)}</p>`;
+    }
+}
+
+$('#open-services').addEventListener('click', () => {
+    dialog.showModal();
+    loadServices();
+});
+$('#close-services').addEventListener('click', () => dialog.close());
+$('#refresh-services').addEventListener('click', loadServices);
+</script>
+</body>
+</html>
