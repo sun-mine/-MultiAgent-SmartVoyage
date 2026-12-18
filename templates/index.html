@@ -8,8 +8,13 @@
     <link rel="stylesheet" href="{{ base }}/assets/app.css">
 </head>
 <body>
+<div class="grain" aria-hidden="true"></div>
+
 <header class="nav">
-    <span class="brand">SmartVoyage</span>
+    <span class="brand">
+        <span class="seal">旅</span>
+        <span class="brand-text">SmartVoyage<em>多智能体旅行助手</em></span>
+    </span>
     <div class="actions">
         <button class="ghost" id="open-services">服务详情</button>
         <button class="primary" id="new-chat">新对话</button>
@@ -17,24 +22,36 @@
 </header>
 
 <nav class="tabs">
-    <button class="tab is-active" data-panel="chat">旅行助手</button>
-    <button class="tab" data-panel="weather">天气</button>
-    <button class="tab" data-panel="tickets">票务</button>
-    <button class="tab" data-panel="places">景点路线</button>
+    <button class="tab is-active" data-panel="chat"><i>壹</i>旅行助手</button>
+    <button class="tab" data-panel="weather"><i>贰</i>天气</button>
+    <button class="tab" data-panel="tickets"><i>叁</i>票务</button>
+    <button class="tab" data-panel="places"><i>肆</i>景点路线</button>
 </nav>
 
 <main>
     <section class="panel is-active" id="panel-chat">
         <div class="hero" id="hero">
-            <h1>下一站，去哪儿？</h1>
-            <p>查天气、找车票，或一起规划游览路线。</p>
+            <p class="kicker">A2A · 天气 / 票务 / 路线</p>
+            <h1>下一站，<br>去哪儿？</h1>
+            <p class="hero-sub">查天气、找车票，或一起规划游览路线。</p>
+            <span class="seal hero-seal">游</span>
+            <span class="hero-side">二〇二六 · 冬 · 西湖</span>
         </div>
         <form class="search" id="ask">
+            <span class="search-icon" aria-hidden="true">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                    <circle cx="10.5" cy="10.5" r="6.5"></circle>
+                    <path d="m15.5 15.5 4.5 4.5"></path>
+                </svg>
+            </span>
             <input id="message" maxlength="500" autocomplete="off" placeholder="想去哪里？告诉我目的地、日期和偏好…">
             <button class="primary" type="submit">发送</button>
         </form>
         <div class="examples" id="examples">
-            <h2>试试这样问</h2>
+            <div class="section-head">
+                <h2>试试这样问</h2>
+                <span class="section-no">壹 · 目录</span>
+            </div>
             <div class="grid">
                 {% for title, text in examples %}
                 <button class="card" data-ask="{{ text }}">
@@ -48,7 +65,10 @@
     </section>
 
     <section class="panel" id="panel-weather">
-        <h2>三日天气</h2>
+        <div class="section-head">
+            <h2>三日天气</h2>
+            <span class="section-no">贰 · 天时</span>
+        </div>
         <div class="row">
             <label class="field">城市<select id="weather-city"></select></label>
             <label class="field">日期<select id="weather-date"></select></label>
@@ -59,7 +79,10 @@
     </section>
 
     <section class="panel" id="panel-tickets">
-        <h2>列车时刻与票价</h2>
+        <div class="section-head">
+            <h2>列车时刻与票价</h2>
+            <span class="section-no">叁 · 车马</span>
+        </div>
         <label class="field">线路<select id="ticket-route"></select></label>
         <label class="field">筛选车次<input id="ticket-filter" placeholder="例如 G 或 G870"></label>
         <p class="caption" id="ticket-source"></p>
@@ -67,12 +90,15 @@
     </section>
 
     <section class="panel" id="panel-places">
-        <h2>景点与路线</h2>
+        <div class="section-head">
+            <h2>景点与路线</h2>
+            <span class="section-no">肆 · 行程</span>
+        </div>
         <label class="field">目的地<select id="place-city"></select></label>
         <p class="caption">选择想去的景点（最多三个）</p>
         <div class="places" id="place-list"></div>
         <label class="field">游览偏好<input id="place-preference" maxlength="100" placeholder="例如 半日游、带长辈、少走路"></label>
-        <button class="primary" id="plan">生成游览路线</button>
+        <button class="primary plan-button" id="plan">生成游览路线</button>
         <div class="plan" id="plan-result" hidden>
             <h2>路线图</h2>
             <div class="route-map" id="route-map"></div>
